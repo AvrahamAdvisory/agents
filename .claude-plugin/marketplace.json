@@ -1,0 +1,18 @@
+{
+  "name": "coinbase-agents",
+  "owner": {
+    "name": "Coinbase"
+  },
+  "metadata": {
+    "description": "Coinbase skills and harness integrations"
+  },
+  "plugins": [
+    {
+      "name": "coinbase",
+      "source": "./",
+      "description": "Coinbase MCP workflows for Claude",
+      "version": "0.0.2",
+      "license": "MIT"
+    }
+  ]
+}
