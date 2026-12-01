@@ -29,6 +29,12 @@ For local development, run `python3 scripts/build-distributions.py dist` and use
 
 The portable, Claude Code, and Codex distributions include three skills: the shared `coinbase` router, `coinbase-cli`, and `coinbase-mcp`. The builder copies the selected skill directories, including their `references/`, unchanged into the package's `skills/` directory and rejects links to unselected skills. The ChatGPT distribution is the one exception (see below). Source and installed skill layouts match. Plugin names, `/coinbase:coinbase`, and installation paths are unchanged. Adding another product directory does not automatically ship it or configure its MCP server.
 
+### Claude directory submission
+
+The directory-ready Claude plugin lives at `src/plugins/claude/`, with `.claude-plugin/plugin.json`, `LICENSE`, and synced copies of `coinbase` (without the CLI router row) and `coinbase-mcp` (including all MCP references). Canonical skills remain in `skills/`.
+
+After editing `skills/coinbase/` or `skills/coinbase-mcp/`, run `make sync-claude-plugin` to refresh the copies under `src/plugins/claude/`. CI runs `make check-claude-plugin` to fail on drift. In the [Anthropic submission portal](https://claude.com/docs/plugins/submit), select `coinbase/agents`, branch `main`, and set **Plugin path** to `src/plugins/claude`.
+
 ### ChatGPT directory submission
 
 Use `coinbase-chatgpt-vX.Y.Z.zip` for the [OpenAI submission flow](https://developers.openai.com/plugins/deploy/submission). Its manifest and MCP configuration live under `src/plugins/chatgpt/`; it reuses the canonical icon artwork and ships only the shared router and `coinbase-mcp`, without the x402 guide, because `/mcp/chatgpt` exposes neither CLI nor x402 tools. Source lines marked `<!-- omit: chatgpt -->` are dropped from this package only; the portable, Claude Code, and Codex distributions are unchanged. ChatGPT connects to `https://agents.coinbase.com/mcp/chatgpt` using OAuth.

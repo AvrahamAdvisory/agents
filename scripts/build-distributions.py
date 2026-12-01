@@ -8,16 +8,20 @@ import json
 import re
 import shutil
 import stat
+import sys
 import tarfile
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+import tempfile
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CLAUDE_PLUGIN_ROOT = ROOT / "src/plugins/claude"
 COINBASE_SKILL_PRODUCTS = ("coinbase-cli", "coinbase-mcp")
 CHATGPT_SKILL_PRODUCTS = ("coinbase-mcp",)
+CLAUDE_SUBMISSION_SKILL_PRODUCTS = ("coinbase-mcp",)
 CHATGPT_OMITTED_SKILL_FILES = ("coinbase-mcp/references/x402.md",)
 OMIT_MARKER = re.compile(r"<!--\s*omit:\s*([a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\s*-->")
 EXPECTED_MCP_URL = "https://agents.coinbase.com/mcp"
@@ -219,13 +223,46 @@ def build_chatgpt(target: Path) -> None:
 def build_claude(target: Path) -> None:
     manifest_dir = target / ".claude-plugin"
     manifest_dir.mkdir(parents=True)
-    copy_file(ROOT / "src/plugins/claude/plugin.json", manifest_dir / "plugin.json")
     copy_file(
-        ROOT / "src/plugins/claude/marketplace.json",
+        ROOT / "src/plugins/claude/.claude-plugin/plugin.json",
+        manifest_dir / "plugin.json",
+    )
+    copy_file(
+        ROOT / "src/plugins/claude/.claude-plugin/marketplace.json",
         manifest_dir / "marketplace.json",
     )
     copy_skills(target / "skills")
     copy_common(target)
+
+
+def sync_claude_plugin(plugin_root: Path = CLAUDE_PLUGIN_ROOT) -> None:
+    if plugin_root.is_symlink() or not plugin_root.is_dir():
+        raise ValueError(
+            f"Claude plugin directory must be a regular directory: {plugin_root}"
+        )
+    license_target = plugin_root / "LICENSE"
+    if license_target.is_dir() and not license_target.is_symlink():
+        raise ValueError(
+            f"Claude plugin LICENSE path cannot be a directory: {license_target}"
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        staged = Path(tmp)
+        copy_skills(
+            staged / "skills",
+            CLAUDE_SUBMISSION_SKILL_PRODUCTS,
+            distribution="claude-submission",
+        )
+        skills_target = plugin_root / "skills"
+        if skills_target.is_symlink():
+            skills_target.unlink()
+        elif skills_target.exists():
+            shutil.rmtree(skills_target)
+        shutil.copytree(staged / "skills", skills_target)
+        if license_target.is_symlink():
+            license_target.unlink()
+        copy_file(ROOT / "LICENSE", license_target)
+    version = load_json(ROOT / "src/plugins/portable/plugin.json").get("version", "")
+    validate_claude(plugin_root, version)
 
 
 def build_codex(target: Path, portable: Path) -> None:
@@ -346,6 +383,15 @@ def validate_chatgpt(root: Path, version: str) -> None:
 
 
 def validate_claude(root: Path, version: str) -> None:
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"Claude plugin directory must be a regular directory: {root}")
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"symlink is not allowed in a distribution: {path}")
+    for required in ("LICENSE", "README.md"):
+        path = root / required
+        if not path.is_file():
+            raise ValueError(f"missing Claude plugin {required}: {path}")
     manifest = load_json(root / ".claude-plugin/plugin.json")
     marketplace = load_json(root / ".claude-plugin/marketplace.json")
     server = manifest.get("mcpServers", {}).get("coinbase", {})
@@ -438,19 +484,31 @@ def write_index(site: Path, version: str, archives: list[Path]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("output", type=Path)
-    args = parser.parse_args()
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    build_parser = subparsers.add_parser("build", help="build all plugin distributions")
+    build_parser.add_argument("output", type=Path)
+    subparsers.add_parser(
+        "sync-claude-plugin", help="sync generated copies into src/plugins/claude"
+    )
+    argv = sys.argv[1:]
+    if argv and argv[0] not in {"build", "sync-claude-plugin", "-h", "--help"}:
+        argv = ["build", *argv]
+    args = parser.parse_args(argv)
 
     manifest = load_json(ROOT / "src/plugins/portable/plugin.json")
     version = manifest.get("version", "")
     if not SEMVER.fullmatch(version):
         raise ValueError(f"invalid semantic version: {version}")
 
-    claude = load_json(ROOT / "src/plugins/claude/plugin.json")
-    marketplace = load_json(ROOT / "src/plugins/claude/marketplace.json")
+    claude = load_json(ROOT / "src/plugins/claude/.claude-plugin/plugin.json")
+    marketplace = load_json(ROOT / "src/plugins/claude/.claude-plugin/marketplace.json")
     marketplace_plugin = get_single_plugin(marketplace, "Claude")
     if claude.get("version") != version or marketplace_plugin.get("version") != version:
         raise ValueError("distribution versions do not match")
+
+    if args.command == "sync-claude-plugin":
+        sync_claude_plugin()
+        return
 
     if args.output.is_symlink():
         raise ValueError("output cannot be a symlink")
